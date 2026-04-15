@@ -93,43 +93,15 @@ def build_attention_quarterly(guba_monthly: pd.DataFrame) -> pd.DataFrame:
     return attn_q
 
 
-def build_iv_by_city(school: pd.DataFrame, city_name_map: pd.DataFrame) -> pd.DataFrame:
-    if school.empty:
-        return pd.DataFrame(columns=["CITYCODE", "IV_school"])
-
-    iv = school.copy()
-    iv["Province"] = iv["Province"].astype(str).str.strip()
-    iv["City"] = iv["City"].astype(str).str.strip()
-    iv["Citacade"] = pd.to_numeric(iv["Citacade"], errors="coerce")
-    iv = iv.dropna(subset=["Province", "City", "Citacade"])
-
-    merged = iv.merge(
-        city_name_map,
-        left_on=["Province", "City"],
-        right_on=["PROVINCE", "CITY"],
-        how="left",
-    )
-    merged = merged.dropna(subset=["CITYCODE"])
-
-    out = merged.groupby("CITYCODE", as_index=False)["Citacade"].max()
-    out["CITYCODE"] = _citycode_to_4(out["CITYCODE"])
-    out = out.dropna(subset=["CITYCODE"])
-    out["IV_school"] = np.log1p(out["Citacade"] + 1)
-
-    return out[["CITYCODE", "IV_school"]]
-
-
 def build_panel_data() -> pd.DataFrame:
     sources = load_panel_sources(typrep="A", quarter_only=True)
     value = sources["value"]
     control = sources["control"]
     scenic = sources["scenic"]
-    school = sources["school"]
     guba = sources["guba"]
+    eva = sources["eva"]
     company_city = sources["company_city"]
-    city_name_map = sources["city_name_map"]
     gdp_city = sources["gdp_city"]
-    rdls_city = sources["rdls_city"]
 
     value = value.rename(
         columns={
@@ -163,7 +135,13 @@ def build_panel_data() -> pd.DataFrame:
     control["Accper"] = pd.to_datetime(control["Accper"], errors="coerce")
 
     panel = value.merge(control, on=["Stkcd", "Accper"], how="left")
+    panel["year"] = panel["Accper"].dt.year.astype("Int64")
     panel = panel.merge(company_city[["Stkcd", "CITYCODE"]], on="Stkcd", how="left")
+    if not eva.empty:
+        panel = panel.merge(eva[["Stkcd", "SOE"]], on="Stkcd", how="left")
+    else:
+        panel["SOE"] = 0.0
+    panel["SOE"] = pd.to_numeric(panel["SOE"], errors="coerce").fillna(0.0)
     panel["CITYCODE"] = _citycode_to_4(panel["CITYCODE"])
 
     panel = build_city_treatment(panel, scenic)
@@ -171,14 +149,8 @@ def build_panel_data() -> pd.DataFrame:
     attention_q = build_attention_quarterly(guba)
     panel = panel.merge(attention_q, on=["Stkcd", "Accper"], how="left")
 
-    iv_city = build_iv_by_city(school, city_name_map)
-    panel = panel.merge(iv_city, on="CITYCODE", how="left")
-
     if not gdp_city.empty:
         panel = panel.merge(gdp_city, on=["CITYCODE", "year"], how="left")
-
-    if not rdls_city.empty:
-        panel = panel.merge(rdls_city, on="CITYCODE", how="left")
 
     numeric_cols = [
         "TobinQ",
@@ -195,11 +167,10 @@ def build_panel_data() -> pd.DataFrame:
         "Revenue",
         "CurrentLiabRatio",
         "FinancialLeverage",
+        "SOE",
         "Tourism5A_count",
         "Tourism5A_dummy",
         "Attention",
-        "IV_school",
-        "IV_Rdls",
     ]
     for col in numeric_cols:
         if col in panel.columns:

@@ -7,9 +7,8 @@ import pandas as pd
 DATA_DIR = Path("data")
 COMPANY_PATH = DATA_DIR / "STK_LISTEDCOINFOANL.csv"
 GDP_PATH = DATA_DIR / "CRE_Gdpct.csv"
-RDLS_PATH = DATA_DIR / "Rdls.xlsx"
-SCHOOL_PATH = DATA_DIR / "书院数量.xlsx"
 GUBA_MONTHLY_PATH = DATA_DIR / "GUBA" / "guba_monthly_avg.csv"
+EVA_PATH = DATA_DIR / "EVA_Co.csv"
 
 
 def _read_csv(path: Path, dtype: dict[str, str] | None = None) -> pd.DataFrame:
@@ -85,23 +84,6 @@ def read_value() -> pd.DataFrame:
     )
 
 
-def read_school() -> pd.DataFrame:
-    if not SCHOOL_PATH.exists():
-        return pd.DataFrame()
-
-    try:
-        df = pd.read_excel(SCHOOL_PATH)
-        if "Province" in df.columns:
-            df = df[df["Province"].astype("string") != "省份名称"].copy()
-        for col in ["Proacade", "Citacade", "Regacade"]:
-            if col in df.columns:
-                df[col] = pd.to_numeric(df[col], errors="coerce")
-        return df
-    except Exception as exc:  # pragma: no cover
-        print(f"[warn] read_school failed: {exc}")
-        return pd.DataFrame()
-
-
 def read_gdp() -> pd.DataFrame:
     if not GDP_PATH.exists():
         return pd.DataFrame()
@@ -112,22 +94,6 @@ def read_gdp() -> pd.DataFrame:
             "Ctnm_id": "string",
         },
     )
-
-
-def read_rdls() -> pd.DataFrame:
-    if not RDLS_PATH.exists():
-        return pd.DataFrame()
-
-    try:
-        df = pd.read_excel(RDLS_PATH)
-        if "Code" in df.columns:
-            df["Code"] = df["Code"].astype("string")
-        if "Rdls" in df.columns:
-            df["Rdls"] = pd.to_numeric(df["Rdls"], errors="coerce")
-        return df
-    except Exception as exc:  # pragma: no cover
-        print(f"[warn] read_rdls failed: {exc}")
-        return pd.DataFrame()
 
 
 def read_guba() -> pd.DataFrame:
@@ -144,6 +110,30 @@ def read_guba() -> pd.DataFrame:
             "Scode": "string",
         },
     )
+
+
+def read_eva() -> pd.DataFrame:
+    if not EVA_PATH.exists():
+        return pd.DataFrame(columns=["Stkcd", "SOE"])
+
+    eva = _read_csv(
+        EVA_PATH,
+        dtype={
+            "Symbol": "string",
+            "Ownership": "string",
+        },
+    )
+
+    eva["Stkcd"] = eva["Symbol"].astype("string").str.strip().str.zfill(6)
+    ownership = eva["Ownership"].astype("string").str.strip()
+    is_soe = ownership.isin(
+        ["国有或国有控股", "国营或国有控股"]
+    ) | ownership.str.contains("国有控股", na=False)
+
+    out = eva[["Stkcd"]].copy()
+    out["SOE"] = is_soe.astype(float)
+    out = out.dropna(subset=["Stkcd"]).drop_duplicates(subset=["Stkcd"], keep="last")
+    return out
 
 
 def read_company_city_map() -> tuple[pd.DataFrame, pd.DataFrame]:
@@ -222,20 +212,6 @@ def build_gdp_city() -> pd.DataFrame:
     ].mean()
 
 
-def build_rdls_city() -> pd.DataFrame:
-    rdls = read_rdls()
-    if rdls.empty:
-        return pd.DataFrame(columns=["CITYCODE", "IV_Rdls"])
-
-    rdls["CITYCODE"] = _citycode_to_4(rdls.get("Code"))
-    rdls["IV_Rdls"] = pd.to_numeric(rdls.get("Rdls"), errors="coerce")
-    rdls = rdls.dropna(subset=["CITYCODE", "IV_Rdls"])
-    if rdls.empty:
-        return pd.DataFrame(columns=["CITYCODE", "IV_Rdls"])
-
-    return rdls.groupby("CITYCODE", as_index=False)["IV_Rdls"].mean()
-
-
 def load_panel_sources(
     typrep: str = "A", quarter_only: bool = True
 ) -> dict[str, pd.DataFrame]:
@@ -244,12 +220,11 @@ def load_panel_sources(
         "value": read_value(),
         "control": read_control(typrep=typrep, quarter_only=quarter_only),
         "scenic": read_5a(),
-        "school": read_school(),
         "guba": read_guba(),
+        "eva": read_eva(),
         "company_city": company_city,
         "city_name_map": city_name_map,
         "gdp_city": build_gdp_city(),
-        "rdls_city": build_rdls_city(),
     }
 
 
@@ -331,14 +306,12 @@ if __name__ == "__main__":
     scenic = read_5a()
     control = read_control(typrep="A")
     value = read_value()
-    school = read_school()
     guba = read_guba()
 
     profile_dataframe("company", company)
     profile_dataframe("5a_scenic", scenic)
     profile_dataframe("control_typrep_A", control)
     profile_dataframe("value", value)
-    profile_dataframe("school", school)
     profile_dataframe("guba", guba)
 
     profile_5a(scenic)

@@ -8,6 +8,7 @@ from scipy.stats import norm
 from construct import build_panel_data
 
 DEP_VAR = "BMR"
+START_YEAR = 2000
 
 
 def _print_coef_table(title: str, result: PanelOLS, focus: list[str]) -> None:
@@ -40,26 +41,42 @@ def _fit_twfe(
     panel: pd.DataFrame,
     dep_var: str,
     exog_vars: list[str],
+    entity_col: str = "Stkcd",
     cluster_col: str = "CITYCODE",
+    entity_effects: bool = True,
+    time_effects: bool = True,
 ) -> tuple[PanelOLS, pd.DataFrame]:
-    needed = [dep_var, *exog_vars, "Stkcd", "Accper", cluster_col]
+    needed = list(
+        dict.fromkeys([dep_var, *exog_vars, entity_col, "Accper", cluster_col])
+    )
     model_df = panel[needed].dropna().copy()
     if model_df.empty:
         raise ValueError(f"no valid rows for {dep_var} with exog {exog_vars}")
 
-    model_df = model_df.set_index(["Stkcd", "Accper"]).sort_index()
+    model_df = model_df.set_index([entity_col, "Accper"]).sort_index()
     y = model_df[dep_var].astype(float)
     x = model_df[exog_vars].astype(float)
+
+    if cluster_col in model_df.columns:
+        cluster_source = model_df[cluster_col]
+    elif cluster_col in model_df.index.names:
+        cluster_source = pd.Series(
+            model_df.index.get_level_values(cluster_col),
+            index=model_df.index,
+        )
+    else:
+        raise KeyError(f"cluster column '{cluster_col}' not found in data")
+
     clusters = pd.DataFrame(
-        {"city_cluster": pd.Categorical(model_df[cluster_col]).codes.astype("int64")},
+        {"city_cluster": pd.Categorical(cluster_source).codes.astype("int64")},
         index=model_df.index,
     )
 
     model = PanelOLS(
         y,
         x,
-        entity_effects=True,
-        time_effects=True,
+        entity_effects=entity_effects,
+        time_effects=time_effects,
         drop_absorbed=True,
         check_rank=False,
     )
@@ -219,80 +236,6 @@ def run_mediation(
         )
 
 
-def run_iv(panel: pd.DataFrame, controls: list[str]) -> None:
-    needed = [
-        "Stkcd",
-        "Accper",
-        "CITYCODE",
-        "year",
-        DEP_VAR,
-        "Tourism5A_dummy",
-        "IV_school",
-        *controls,
-    ]
-    if "IV_Rdls" in panel.columns:
-        needed.append("IV_Rdls")
-
-    work = panel[needed].dropna().copy()
-    if work.empty:
-        print("\n=== IV (FE-2SLS) ===")
-        print("skipped: no valid rows after dropping missing IV variables")
-        return
-
-    work["post_2007"] = (work["year"] >= 2007).astype(float)
-    work["IV_school_post"] = work["IV_school"] * work["post_2007"]
-    iv_vars = ["IV_school_post"]
-
-    if "IV_Rdls" in work.columns:
-        work["IV_Rdls_post"] = work["IV_Rdls"] * work["post_2007"]
-        if not np.isclose(work["IV_Rdls_post"].std(ddof=0), 0.0):
-            iv_vars.append("IV_Rdls_post")
-
-    if not iv_vars:
-        print("\n=== IV (FE-2SLS) ===")
-        print("skipped: no valid IVs have variation")
-        return
-
-    stage1, stage1_df = _fit_twfe(
-        work,
-        "Tourism5A_dummy",
-        [*iv_vars, *controls],
-    )
-    if not any(iv in stage1.params.index for iv in iv_vars):
-        print("\n=== IV (FE-2SLS) ===")
-        print("skipped: IVs absorbed by fixed effects")
-        return
-
-    work_idx = work.set_index(["Stkcd", "Accper"]).sort_index()
-    stage2_df = stage1_df.join(work_idx[[DEP_VAR]], how="inner")
-    stage2_df["Tourism5A_hat"] = np.asarray(stage1.fitted_values).reshape(-1)
-
-    clusters = pd.DataFrame(
-        {"city_cluster": pd.Categorical(stage2_df["CITYCODE"]).codes.astype("int64")},
-        index=stage2_df.index,
-    )
-    stage2_model = PanelOLS(
-        stage2_df[DEP_VAR].astype(float),
-        stage2_df[["Tourism5A_hat", *controls]].astype(float),
-        entity_effects=True,
-        time_effects=True,
-        drop_absorbed=True,
-        check_rank=False,
-    )
-    stage2 = stage2_model.fit(cov_type="clustered", clusters=clusters)
-
-    _print_coef_table("IV First Stage", stage1, iv_vars)
-    _print_coef_table("IV Second Stage (FE-2SLS)", stage2, ["Tourism5A_hat"])
-
-    # Calculate approximate F-statistic for the IVs
-    f_stat_sum = 0.0
-    for iv in iv_vars:
-        if iv in stage1.params.index and iv in stage1.std_errors.index:
-            t = float(stage1.params[iv] / stage1.std_errors[iv])
-            f_stat_sum += t * t
-    print(f"first-stage weak-IV F approx (sum of t^2) = {f_stat_sum:.4f}")
-
-
 def run_did(panel: pd.DataFrame, controls: list[str]) -> None:
     did_df = panel.copy()
     year_min = int(did_df["year"].min())
@@ -309,6 +252,34 @@ def run_did(panel: pd.DataFrame, controls: list[str]) -> None:
 
     result_did, _ = _fit_twfe(did_df, DEP_VAR, ["DID", *controls])
     _print_coef_table("Time-varying DID", result_did, ["DID"])
+
+
+def run_did_heterogeneity(panel: pd.DataFrame, controls: list[str]) -> None:
+    did_df = panel.copy()
+    year_min = int(did_df["year"].min())
+    year_max = int(did_df["year"].max())
+
+    switch_city = did_df["first_5a_year"].between(year_min, year_max, inclusive="both")
+    did_df["treated_city"] = switch_city.astype(float)
+    did_df["post"] = np.where(
+        switch_city,
+        (did_df["year"] >= did_df["first_5a_year"]).astype(float),
+        0.0,
+    )
+    did_df["DID"] = did_df["treated_city"] * did_df["post"]
+
+    did_df["IsCapital"] = pd.to_numeric(did_df.get("IsCapital"), errors="coerce").fillna(0.0)
+    did_df["SOE"] = pd.to_numeric(did_df.get("SOE"), errors="coerce").fillna(0.0)
+    did_df["DID_x_Capital"] = did_df["DID"] * did_df["IsCapital"]
+    did_df["DID_x_SOE"] = did_df["DID"] * did_df["SOE"]
+
+    exog = ["DID", "DID_x_Capital", "DID_x_SOE", *controls]
+    result_did_het, _ = _fit_twfe(did_df, DEP_VAR, exog)
+    _print_coef_table(
+        "Heterogeneity DID: Capital/SOE",
+        result_did_het,
+        ["DID", "DID_x_Capital", "DID_x_SOE"],
+    )
 
 
 def parse_args() -> argparse.Namespace:
@@ -331,27 +302,16 @@ def parse_args() -> argparse.Namespace:
     return parser.parse_args()
 
 
-def run_regress(panel: pd.DataFrame, args: argparse.Namespace):
-    controls = [
-        "log_assets",
-        "log_revenue",
-        "log_shareholders",
-        "Top10Share",
-        "CurrentLiabRatio",
-        "FinancialLeverage",
-        "log_city_gdp",
-        "log_city_pop",
-    ]
-
-    run_baseline(panel, controls)
-    run_mediation(
-        panel,
-        controls=controls,
-        bootstrap_iter=args.bootstrap_iter,
-        seed=args.seed,
-    )
-    run_iv(panel, controls)
-    run_did(panel, controls)
+controls = [
+    "log_assets",
+    "log_revenue",
+    "log_shareholders",
+    "Top10Share",
+    "CurrentLiabRatio",
+    "FinancialLeverage",
+    "log_city_gdp",
+    "log_city_pop",
+]
 
 
 def main() -> None:
@@ -359,6 +319,7 @@ def main() -> None:
 
     print("building panel...")
     panel = build_panel_data()
+    panel = panel[panel["year"] >= START_YEAR].copy()
     panel = panel.dropna(subset=["Stkcd", "Accper", "CITYCODE"]).copy()
 
     if not (0 < args.sample_frac <= 1):
@@ -373,13 +334,35 @@ def main() -> None:
         f"cities={panel['CITYCODE'].nunique()}, quarters={panel['Accper'].nunique()}"
     )
 
-    run_regress(panel, args)
+    run_baseline(panel, controls)
+    run_mediation(
+        panel,
+        controls=controls,
+        bootstrap_iter=args.bootstrap_iter,
+        seed=args.seed,
+    )
+    run_did(panel, controls)
 
-    panel_0 = panel[panel["IsCapital"] == 0].copy()
-    run_regress(panel_0, args)
+    print("\n=== Heterogeneity Analysis: Capital/SOE ===")
+    run_did_heterogeneity(panel, controls)
 
-    panel_1 = panel[panel["IsCapital"] == 1].copy()
-    run_regress(panel_1, args)
+    print("\n=== Subgroup Analysis: Capital vs Non-Capital ===")
+    panel_cap = panel[panel["IsCapital"] == 1].copy()
+    run_baseline(panel_cap, controls)
+    run_did(panel_cap, controls)
+
+    panel_non_cap = panel[panel["IsCapital"] == 0].copy()
+    run_baseline(panel_non_cap, controls)
+    run_did(panel_non_cap, controls)
+
+    print("\n=== Subgroup Analysis: SOE vs Non-SOE ===")
+    panel_soe = panel[panel["SOE"] == 1].copy()
+    run_baseline(panel_soe, controls)
+    run_did(panel_soe, controls)
+
+    panel_non_soe = panel[panel["SOE"] == 0].copy()
+    run_baseline(panel_non_soe, controls)
+    run_did(panel_non_soe, controls)
 
 
 if __name__ == "__main__":
