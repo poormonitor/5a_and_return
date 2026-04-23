@@ -44,7 +44,7 @@ def build_city_treatment(panel: pd.DataFrame, scenic_5a: pd.DataFrame) -> pd.Dat
         )
 
     panel["Tourism5A_dummy"] = (panel["Tourism5A_count"] > 0).astype(float)
-    panel["IsCapital"] = (
+    panel["isCapital"] = (
         panel["CITYCODE"]
         .replace({pd.NA: None})
         .map(lambda x: 1 if x and x.endswith("01") else 0)
@@ -93,10 +93,49 @@ def build_attention_quarterly(guba_monthly: pd.DataFrame) -> pd.DataFrame:
     return attn_q
 
 
+def build_market_quarterly(
+    monthly_returns: pd.DataFrame,
+    monthly_turnover: pd.DataFrame,
+) -> pd.DataFrame:
+    out = pd.DataFrame(columns=["Stkcd", "Accper", "Return", "Turnover"])
+
+    ret = monthly_returns.copy()
+    ret["Stkcd"] = ret["Stkcd"].astype(str).str.zfill(6)
+    ret["Trdmnt"] = pd.to_datetime(ret["Trdmnt"], errors="coerce")
+    ret["Mretnd"] = pd.to_numeric(ret["Mretnd"], errors="coerce")
+    ret = ret.dropna(subset=["Stkcd", "Trdmnt"])
+    ret["Accper"] = ret["Trdmnt"].dt.to_period("Q").dt.to_timestamp("Q")
+
+    ret_q = (
+        ret.groupby(["Stkcd", "Accper"], as_index=False)["Mretnd"]
+        .sum()
+        .rename(columns={"Mretnd": "Return"})
+    )
+    out = ret_q
+
+    turn = monthly_turnover.copy()
+    turn["Stkcd"] = turn["Stkcd"].astype(str).str.zfill(6)
+    turn["Trdmnt"] = pd.to_datetime(turn["Trdmnt"], errors="coerce")
+    turn["ToverOsM"] = pd.to_numeric(turn["ToverOsM"], errors="coerce")
+    turn = turn.dropna(subset=["Stkcd", "Trdmnt"])
+    turn["Accper"] = turn["Trdmnt"].dt.to_period("Q").dt.to_timestamp("Q")
+
+    turn_q = (
+        turn.groupby(["Stkcd", "Accper"], as_index=False)["ToverOsM"]
+        .mean()
+        .rename(columns={"ToverOsM": "Turnover"})
+    )
+    out = out.merge(turn_q, on=["Stkcd", "Accper"], how="outer")
+
+    return out[["Stkcd", "Accper", "Return", "Turnover"]]
+
+
 def build_panel_data() -> pd.DataFrame:
     sources = load_panel_sources(typrep="A", quarter_only=True)
     value = sources["value"]
     control = sources["control"]
+    returns = sources["returns"]
+    turnover = sources["turnover"]
     scenic = sources["scenic"]
     guba = sources["guba"]
     eva = sources["eva"]
@@ -135,12 +174,21 @@ def build_panel_data() -> pd.DataFrame:
     control["Accper"] = pd.to_datetime(control["Accper"], errors="coerce")
 
     panel = value.merge(control, on=["Stkcd", "Accper"], how="left")
+
+    market_q = build_market_quarterly(returns, turnover)
+    panel = panel.merge(market_q, on=["Stkcd", "Accper"], how="left")
+
     panel["year"] = panel["Accper"].dt.year.astype("Int64")
-    panel = panel.merge(company_city[["Stkcd", "CITYCODE"]], on="Stkcd", how="left")
-    if not eva.empty:
-        panel = panel.merge(eva[["Stkcd", "SOE"]], on="Stkcd", how="left")
-    else:
-        panel["SOE"] = 0.0
+
+    panel = panel.merge(
+        company_city[["Stkcd", "CITYCODE", "Industry"]],
+        on="Stkcd",
+        how="inner",
+    )
+    panel["isService"] = (panel["Industry"] >= "F").astype(float)
+
+    panel = panel.merge(eva[["Stkcd", "SOE"]], on="Stkcd", how="left")
+
     panel["SOE"] = pd.to_numeric(panel["SOE"], errors="coerce").fillna(0.0)
     panel["CITYCODE"] = _citycode_to_4(panel["CITYCODE"])
 
@@ -149,35 +197,12 @@ def build_panel_data() -> pd.DataFrame:
     attention_q = build_attention_quarterly(guba)
     panel = panel.merge(attention_q, on=["Stkcd", "Accper"], how="left")
 
-    if not gdp_city.empty:
-        panel = panel.merge(gdp_city, on=["CITYCODE", "year"], how="left")
-
-    numeric_cols = [
-        "TobinQ",
-        "PE",
-        "PS",
-        "PCF",
-        "PB",
-        "BMR",
-        "MarketValue",
-        "Equity",
-        "Assets",
-        "Shareholders",
-        "Top10Share",
-        "Revenue",
-        "CurrentLiabRatio",
-        "FinancialLeverage",
-        "SOE",
-        "Tourism5A_count",
-        "Tourism5A_dummy",
-        "Attention",
-    ]
-    for col in numeric_cols:
-        if col in panel.columns:
-            panel[col] = pd.to_numeric(panel[col], errors="coerce")
+    panel = panel.merge(gdp_city, on=["CITYCODE", "year"], how="left")
 
     panel["log_assets"] = _safe_log(panel["Assets"])
     panel["log_revenue"] = _safe_log(panel["Revenue"])
     panel["log_shareholders"] = _safe_log(panel["Shareholders"])
+
     panel = panel.dropna(subset=["Accper"]).copy()
+
     return panel

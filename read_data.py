@@ -84,6 +84,26 @@ def read_value() -> pd.DataFrame:
     )
 
 
+def read_return() -> pd.DataFrame:
+    return _read_csv(
+        DATA_DIR / "TRD_Mnth.csv",
+        dtype={
+            "Stkcd": "string",
+            "Trdmnt": "string",
+        },
+    )
+
+
+def read_turnover() -> pd.DataFrame:
+    return _read_csv(
+        DATA_DIR / "LIQ_TOVER_M.csv",
+        dtype={
+            "Stkcd": "string",
+            "Trdmnt": "string",
+        },
+    )
+
+
 def read_gdp() -> pd.DataFrame:
     if not GDP_PATH.exists():
         return pd.DataFrame()
@@ -137,10 +157,17 @@ def read_eva() -> pd.DataFrame:
 
 
 def read_company_city_map() -> tuple[pd.DataFrame, pd.DataFrame]:
-    usecols = ["Symbol", "EndDate", "CITYCODE", "CITY", "PROVINCE"]
     raw = pd.read_csv(
         COMPANY_PATH,
-        usecols=usecols,
+        usecols=[
+            "Symbol",
+            "EndDate",
+            "CITYCODE",
+            "CITY",
+            "PROVINCE",
+            "IndustryCodeD",
+            "MAINBUSSINESS",
+        ],
         dtype={
             "Symbol": "string",
             "CITYCODE": "string",
@@ -151,12 +178,16 @@ def read_company_city_map() -> tuple[pd.DataFrame, pd.DataFrame]:
         on_bad_lines="skip",
     )
 
+    raw = raw[~raw["IndustryCodeD"].str.startswith("J", na=False)]
+    raw = raw[~raw["MAINBUSSINESS"].str.contains("旅游", na=False)]
+
     raw["EndDate"] = pd.to_datetime(raw["EndDate"], errors="coerce")
     raw["Symbol"] = raw["Symbol"].astype("string").str.strip()
     raw["CITYCODE"] = raw["CITYCODE"].astype("string").str.strip()
     raw["CITY"] = raw["CITY"].astype("string").str.strip()
     raw["PROVINCE"] = raw["PROVINCE"].astype("string").str.strip()
     raw["CITYCODE4"] = _citycode_to_4(raw["CITYCODE"])
+    raw["Industry"] = raw["IndustryCodeD"].str.slice(0, 1)
 
     clean = raw[
         raw["EndDate"].notna()
@@ -169,7 +200,7 @@ def read_company_city_map() -> tuple[pd.DataFrame, pd.DataFrame]:
     latest_city_by_firm = (
         clean.sort_values("EndDate")
         .drop_duplicates(subset=["Stkcd"], keep="last")
-        .loc[:, ["Stkcd", "CITYCODE", "CITY", "PROVINCE"]]
+        .loc[:, ["Stkcd", "CITYCODE", "CITY", "PROVINCE", "Industry"]]
     )
 
     city_name_map = (
@@ -218,6 +249,8 @@ def load_panel_sources(
     company_city, city_name_map = read_company_city_map()
     return {
         "value": read_value(),
+        "returns": read_return(),
+        "turnover": read_turnover(),
         "control": read_control(typrep=typrep, quarter_only=quarter_only),
         "scenic": read_5a(),
         "guba": read_guba(),
@@ -226,95 +259,3 @@ def load_panel_sources(
         "city_name_map": city_name_map,
         "gdp_city": build_gdp_city(),
     }
-
-
-def profile_quarter_frequency(df: pd.DataFrame, date_col: str, title: str) -> None:
-    if date_col not in df.columns:
-        print(f"[{title}] missing date column: {date_col}")
-        return
-
-    date_series = pd.to_datetime(df[date_col], errors="coerce").dropna()
-    if date_series.empty:
-        print(f"[{title}] no valid dates in {date_col}")
-        return
-
-    month_values = sorted(date_series.dt.month.dropna().unique().tolist())
-    year_min = int(date_series.dt.year.min())
-    year_max = int(date_series.dt.year.max())
-    quarter_n = int(date_series.dt.to_period("Q").nunique())
-    is_quarterly = set(month_values).issubset({3, 6, 9, 12})
-
-    print(f"[{title}] {date_col} years: {year_min} -> {year_max}")
-    print(f"[{title}] months in data: {month_values}")
-    print(f"[{title}] unique quarter points: {quarter_n}")
-    print(f"[{title}] quarterly frequency check: {is_quarterly}")
-
-
-def profile_dataframe(name: str, df: pd.DataFrame, head_rows: int = 3) -> None:
-    print(f"\n===== {name} =====")
-    print(f"shape: {df.shape}")
-    print(f"columns ({len(df.columns)}): {list(df.columns)}")
-    if not df.empty:
-        print(df.head(head_rows))
-
-
-def profile_5a(df_5a: pd.DataFrame) -> None:
-    grade_col = "ScenicSpotGrade"
-    year_col = "GradeYear"
-    sgn_year_col = "SgnYear"
-    lon_col = "Longitude"
-    lat_col = "Latitude"
-
-    if grade_col not in df_5a.columns:
-        return
-
-    df5 = df_5a[df_5a[grade_col].astype("string") == "5A"].copy()
-    print(f"[5A] 5A rows: {len(df5)}")
-
-    if df5.empty:
-        return
-
-    for col in [year_col, sgn_year_col]:
-        if col in df5.columns:
-            years = pd.to_numeric(df5[col], errors="coerce").dropna()
-            if not years.empty:
-                print(f"[5A] {col} range: {int(years.min())} -> {int(years.max())}")
-
-    if lon_col in df5.columns and lat_col in df5.columns:
-        lon = pd.to_numeric(df5[lon_col], errors="coerce")
-        lat = pd.to_numeric(df5[lat_col], errors="coerce")
-        valid_geo = int((lon.notna() & lat.notna()).sum())
-        print(f"[5A] rows with valid lon/lat: {valid_geo}/{len(df5)}")
-
-
-def check_company_geo_columns(df_company: pd.DataFrame) -> None:
-    lon_candidates = ["Longitude", "longitude", "lng", "经度"]
-    lat_candidates = ["Latitude", "latitude", "lat", "纬度"]
-    has_lon = [c for c in lon_candidates if c in df_company.columns]
-    has_lat = [c for c in lat_candidates if c in df_company.columns]
-
-    print(f"[company] lon columns found: {has_lon}")
-    print(f"[company] lat columns found: {has_lat}")
-    if not has_lon or not has_lat:
-        print(
-            "[company] warning: no explicit lon/lat columns, consider city code merge first."
-        )
-
-
-if __name__ == "__main__":
-    company = read_company()
-    scenic = read_5a()
-    control = read_control(typrep="A")
-    value = read_value()
-    guba = read_guba()
-
-    profile_dataframe("company", company)
-    profile_dataframe("5a_scenic", scenic)
-    profile_dataframe("control_typrep_A", control)
-    profile_dataframe("value", value)
-    profile_dataframe("guba", guba)
-
-    profile_5a(scenic)
-    check_company_geo_columns(company)
-    profile_quarter_frequency(control, "FS_Combas.Accper", "control")
-    profile_quarter_frequency(value, "Accper", "value")
