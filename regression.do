@@ -58,9 +58,16 @@ replace Stkcd = trim(Stkcd)
 capture tostring CITYCODE, replace format(%04.0f) force
 replace CITYCODE = trim(CITYCODE)
 
+capture confirm variable CityInName
+if _rc {
+    di as error "CityInName variable not found in panel_for_stata.csv."
+    di as error "Please regenerate panel data from Python (build_panel_data/export.py) and rerun."
+    exit 198
+}
+
 capture quietly destring year BMR Turnover Tourism5A_dummy Tourism5A_count Attention ///
     first_5a_year log_assets log_revenue log_shareholders Top10Share ///
-    CurrentLiabRatio FinancialLeverage log_city_gdp log_city_pop isCapital SOE isService, replace force
+    CurrentLiabRatio FinancialLeverage log_city_gdp log_city_pop isCapital SOE isService CityInName, replace force
 
 drop if missing(Stkcd)
 drop if missing(CITYCODE)
@@ -191,6 +198,58 @@ preserve
     eststo bmr_het_service
 restore
 
+* 3.10 DDD: SOE x CityInName
+di as text "=== DDD: SOE x CityInName, y=BMR_lead ==="
+preserve
+    quietly summarize year, meanonly
+    scalar ymin_ddd1 = r(min)
+    scalar ymax_ddd1 = r(max)
+    gen byte switch_city_ddd1 = inrange(first_5a_year, ymin_ddd1, ymax_ddd1)
+    gen double treated_city_ddd1 = switch_city_ddd1
+    gen double post_ddd1 = cond(switch_city_ddd1 == 1, year >= first_5a_year, 0)
+    gen double DID = treated_city_ddd1 * post_ddd1
+
+    gen double city_tag = CityInName
+    replace city_tag = 0 if missing(city_tag)
+    gen double grp_soe = SOE
+    replace grp_soe = 0 if missing(grp_soe)
+
+    gen double DID_x_CityInName = DID * city_tag
+    gen double DID_x_SOE = DID * grp_soe
+    gen double DID_x_CityInName_x_SOE = DID * city_tag * grp_soe
+
+    reghdfe BMR_lead DID DID_x_CityInName DID_x_SOE DID_x_CityInName_x_SOE ///
+        log_assets log_revenue log_shareholders Top10Share CurrentLiabRatio ///
+        FinancialLeverage log_city_gdp log_city_pop, absorb(firm_id qtr) vce(cluster city_id)
+    eststo bmr_ddd_soe
+restore
+
+* 3.11 DDD: isService x CityInName
+di as text "=== DDD: isService x CityInName, y=BMR_lead ==="
+preserve
+    quietly summarize year, meanonly
+    scalar ymin_ddd2 = r(min)
+    scalar ymax_ddd2 = r(max)
+    gen byte switch_city_ddd2 = inrange(first_5a_year, ymin_ddd2, ymax_ddd2)
+    gen double treated_city_ddd2 = switch_city_ddd2
+    gen double post_ddd2 = cond(switch_city_ddd2 == 1, year >= first_5a_year, 0)
+    gen double DID = treated_city_ddd2 * post_ddd2
+
+    gen double city_tag = CityInName
+    replace city_tag = 0 if missing(city_tag)
+    gen double grp_srv = isService
+    replace grp_srv = 0 if missing(grp_srv)
+
+    gen double DID_x_CityInName = DID * city_tag
+    gen double DID_x_isService = DID * grp_srv
+    gen double DID_x_CityInName_x_isService = DID * city_tag * grp_srv
+
+    reghdfe BMR_lead DID DID_x_CityInName DID_x_isService DID_x_CityInName_x_isService ///
+        log_assets log_revenue log_shareholders Top10Share CurrentLiabRatio ///
+        FinancialLeverage log_city_gdp log_city_pop, absorb(firm_id qtr) vce(cluster city_id)
+    eststo bmr_ddd_service
+restore
+
 * 3.10 Subgroup: Capital
 di as text ""
 di as text "=== Subgroup: Capital (isCapital==1), y=BMR_lead ==="
@@ -232,6 +291,26 @@ preserve
     eststo bmr_sub_nonsoe_count
 restore
 
+* 3.14 Subgroup: Service
+di as text "=== Subgroup: Service (isService==1), y=BMR_lead ==="
+preserve
+    keep if isService == 1
+    reghdfe BMR_lead Tourism5A_dummy log_assets log_revenue log_shareholders Top10Share CurrentLiabRatio FinancialLeverage log_city_gdp log_city_pop, absorb(firm_id qtr) vce(cluster city_id)
+    eststo bmr_sub_service_dummy
+    reghdfe BMR_lead Tourism5A_count log_assets log_revenue log_shareholders Top10Share CurrentLiabRatio FinancialLeverage log_city_gdp log_city_pop, absorb(firm_id qtr) vce(cluster city_id)
+    eststo bmr_sub_service_count
+restore
+
+* 3.15 Subgroup: Non-Service
+di as text "=== Subgroup: Non-Service (isService==0), y=BMR_lead ==="
+preserve
+    keep if isService == 0
+    reghdfe BMR_lead Tourism5A_dummy log_assets log_revenue log_shareholders Top10Share CurrentLiabRatio FinancialLeverage log_city_gdp log_city_pop, absorb(firm_id qtr) vce(cluster city_id)
+    eststo bmr_sub_nonservice_dummy
+    reghdfe BMR_lead Tourism5A_count log_assets log_revenue log_shareholders Top10Share CurrentLiabRatio FinancialLeverage log_city_gdp log_city_pop, absorb(firm_id qtr) vce(cluster city_id)
+    eststo bmr_sub_nonservice_count
+restore
+
 esttab bmr_twfe_dummy bmr_twfe_count bmr_m1_total bmr_m2_attention bmr_m3_joint using "`outdir'/bmr_baseline_mediation.tex", replace ///
     booktabs se star(* 0.10 ** 0.05 *** 0.01) label ///
     keep(Tourism5A_dummy Tourism5A_count Attention) ///
@@ -246,13 +325,33 @@ esttab bmr_het_capital bmr_het_soe bmr_het_service using "`outdir'/bmr_heterogen
     mtitles("Capital" "SOE" "Service") ///
     title("BMR Lead: Heterogeneity DID")
 
-esttab bmr_sub_capital_dummy bmr_sub_capital_count bmr_sub_noncapital_dummy bmr_sub_noncapital_count ///
-    bmr_sub_soe_dummy bmr_sub_soe_count bmr_sub_nonsoe_dummy bmr_sub_nonsoe_count using "`outdir'/bmr_subgroup.tex", replace ///
+esttab bmr_ddd_soe bmr_ddd_service using "`outdir'/bmr_ddd.tex", replace ///
+    booktabs se star(* 0.10 ** 0.05 *** 0.01) label ///
+    keep(DID DID_x_CityInName DID_x_SOE DID_x_CityInName_x_SOE DID_x_isService DID_x_CityInName_x_isService) ///
+    stats(N r2, labels("Observations" "R-squared")) ///
+    mtitles("SOE x CityInName" "Service x CityInName") ///
+    title("BMR Lead: DDD")
+
+esttab bmr_sub_capital_dummy bmr_sub_capital_count bmr_sub_noncapital_dummy bmr_sub_noncapital_count using "`outdir'/bmr_subgroup.tex", replace ///
     booktabs se star(* 0.10 ** 0.05 *** 0.01) label ///
     keep(Tourism5A_dummy Tourism5A_count) ///
     stats(N r2, labels("Observations" "R-squared")) ///
-    mtitles("Cap-Dummy" "Cap-Count" "NonCap-Dummy" "NonCap-Count" "SOE-Dummy" "SOE-Count" "NonSOE-Dummy" "NonSOE-Count") ///
-    title("BMR Lead: Subgroup Regressions")
+    mtitles("Capital-Dummy" "Capital-Count" "NonCapital-Dummy" "NonCapital-Count") ///
+    title("BMR Lead: Subgroup Regressions - Capital Category")
+
+esttab bmr_sub_soe_dummy bmr_sub_soe_count bmr_sub_nonsoe_dummy bmr_sub_nonsoe_count using "`outdir'/bmr_subgroup.tex", append ///
+    booktabs se star(* 0.10 ** 0.05 *** 0.01) label ///
+    keep(Tourism5A_dummy Tourism5A_count) ///
+    stats(N r2, labels("Observations" "R-squared")) ///
+    mtitles("SOE-Dummy" "SOE-Count" "NonSOE-Dummy" "NonSOE-Count") ///
+    title("BMR Lead: Subgroup Regressions - SOE Category")
+
+esttab bmr_sub_service_dummy bmr_sub_service_count bmr_sub_nonservice_dummy bmr_sub_nonservice_count using "`outdir'/bmr_subgroup.tex", append ///
+    booktabs se star(* 0.10 ** 0.05 *** 0.01) label ///
+    keep(Tourism5A_dummy Tourism5A_count) ///
+    stats(N r2, labels("Observations" "R-squared")) ///
+    mtitles("Service-Dummy" "Service-Count" "NonService-Dummy" "NonService-Count") ///
+    title("BMR Lead: Subgroup Regressions - Service Category")
 
 * ============================================================
 * 4) Turnover regressions
@@ -357,6 +456,58 @@ preserve
     eststo tov_het_service
 restore
 
+* 4.10 DDD: SOE x CityInName
+di as text "=== DDD: SOE x CityInName, y=Turnover_lead ==="
+preserve
+    quietly summarize year, meanonly
+    scalar ymin_ddd3 = r(min)
+    scalar ymax_ddd3 = r(max)
+    gen byte switch_city_ddd3 = inrange(first_5a_year, ymin_ddd3, ymax_ddd3)
+    gen double treated_city_ddd3 = switch_city_ddd3
+    gen double post_ddd3 = cond(switch_city_ddd3 == 1, year >= first_5a_year, 0)
+    gen double DID = treated_city_ddd3 * post_ddd3
+
+    gen double city_tag = CityInName
+    replace city_tag = 0 if missing(city_tag)
+    gen double grp_soe = SOE
+    replace grp_soe = 0 if missing(grp_soe)
+
+    gen double DID_x_CityInName = DID * city_tag
+    gen double DID_x_SOE = DID * grp_soe
+    gen double DID_x_CityInName_x_SOE = DID * city_tag * grp_soe
+
+    reghdfe Turnover_lead DID DID_x_CityInName DID_x_SOE DID_x_CityInName_x_SOE ///
+        log_assets log_revenue log_shareholders Top10Share CurrentLiabRatio ///
+        FinancialLeverage log_city_gdp log_city_pop, absorb(firm_id qtr) vce(cluster city_id)
+    eststo tov_ddd_soe
+restore
+
+* 4.11 DDD: isService x CityInName
+di as text "=== DDD: isService x CityInName, y=Turnover_lead ==="
+preserve
+    quietly summarize year, meanonly
+    scalar ymin_ddd4 = r(min)
+    scalar ymax_ddd4 = r(max)
+    gen byte switch_city_ddd4 = inrange(first_5a_year, ymin_ddd4, ymax_ddd4)
+    gen double treated_city_ddd4 = switch_city_ddd4
+    gen double post_ddd4 = cond(switch_city_ddd4 == 1, year >= first_5a_year, 0)
+    gen double DID = treated_city_ddd4 * post_ddd4
+
+    gen double city_tag = CityInName
+    replace city_tag = 0 if missing(city_tag)
+    gen double grp_srv = isService
+    replace grp_srv = 0 if missing(grp_srv)
+
+    gen double DID_x_CityInName = DID * city_tag
+    gen double DID_x_isService = DID * grp_srv
+    gen double DID_x_CityInName_x_isService = DID * city_tag * grp_srv
+
+    reghdfe Turnover_lead DID DID_x_CityInName DID_x_isService DID_x_CityInName_x_isService ///
+        log_assets log_revenue log_shareholders Top10Share CurrentLiabRatio ///
+        FinancialLeverage log_city_gdp log_city_pop, absorb(firm_id qtr) vce(cluster city_id)
+    eststo tov_ddd_service
+restore
+
 * 4.10 Subgroup: Capital
 di as text ""
 di as text "=== Subgroup: Capital (isCapital==1), y=Turnover_lead ==="
@@ -398,6 +549,26 @@ preserve
     eststo tov_sub_nonsoe_count
 restore
 
+* 4.14 Subgroup: Service
+di as text "=== Subgroup: Service (isService==1), y=Turnover_lead ==="
+preserve
+    keep if isService == 1
+    reghdfe Turnover_lead Tourism5A_dummy log_assets log_revenue log_shareholders Top10Share CurrentLiabRatio FinancialLeverage log_city_gdp log_city_pop, absorb(firm_id qtr) vce(cluster city_id)
+    eststo tov_sub_service_dummy
+    reghdfe Turnover_lead Tourism5A_count log_assets log_revenue log_shareholders Top10Share CurrentLiabRatio FinancialLeverage log_city_gdp log_city_pop, absorb(firm_id qtr) vce(cluster city_id)
+    eststo tov_sub_service_count
+restore
+
+* 4.15 Subgroup: Non-Service
+di as text "=== Subgroup: Non-Service (isService==0), y=Turnover_lead ==="
+preserve
+    keep if isService == 0
+    reghdfe Turnover_lead Tourism5A_dummy log_assets log_revenue log_shareholders Top10Share CurrentLiabRatio FinancialLeverage log_city_gdp log_city_pop, absorb(firm_id qtr) vce(cluster city_id)
+    eststo tov_sub_nonservice_dummy
+    reghdfe Turnover_lead Tourism5A_count log_assets log_revenue log_shareholders Top10Share CurrentLiabRatio FinancialLeverage log_city_gdp log_city_pop, absorb(firm_id qtr) vce(cluster city_id)
+    eststo tov_sub_nonservice_count
+restore
+
 esttab tov_twfe_dummy tov_twfe_count tov_m1_total tov_m2_attention tov_m3_joint using "`outdir'/turnover_baseline_mediation.tex", replace ///
     booktabs se star(* 0.10 ** 0.05 *** 0.01) label ///
     keep(Tourism5A_dummy Tourism5A_count Attention) ///
@@ -412,13 +583,33 @@ esttab tov_het_capital tov_het_soe tov_het_service using "`outdir'/turnover_hete
     mtitles("Capital" "SOE" "Service") ///
     title("Turnover Lead: Heterogeneity DID")
 
-esttab tov_sub_capital_dummy tov_sub_capital_count tov_sub_noncapital_dummy tov_sub_noncapital_count ///
-    tov_sub_soe_dummy tov_sub_soe_count tov_sub_nonsoe_dummy tov_sub_nonsoe_count using "`outdir'/turnover_subgroup.tex", replace ///
+esttab tov_ddd_soe tov_ddd_service using "`outdir'/turnover_ddd.tex", replace ///
+    booktabs se star(* 0.10 ** 0.05 *** 0.01) label ///
+    keep(DID DID_x_CityInName DID_x_SOE DID_x_CityInName_x_SOE DID_x_isService DID_x_CityInName_x_isService) ///
+    stats(N r2, labels("Observations" "R-squared")) ///
+    mtitles("SOE x CityInName" "Service x CityInName") ///
+    title("Turnover Lead: DDD")
+
+esttab tov_sub_capital_dummy tov_sub_capital_count tov_sub_noncapital_dummy tov_sub_noncapital_count using "`outdir'/turnover_subgroup.tex", replace ///
     booktabs se star(* 0.10 ** 0.05 *** 0.01) label ///
     keep(Tourism5A_dummy Tourism5A_count) ///
     stats(N r2, labels("Observations" "R-squared")) ///
-    mtitles("Cap-Dummy" "Cap-Count" "NonCap-Dummy" "NonCap-Count" "SOE-Dummy" "SOE-Count" "NonSOE-Dummy" "NonSOE-Count") ///
-    title("Turnover Lead: Subgroup Regressions")
+    mtitles("Capital-Dummy" "Capital-Count" "NonCapital-Dummy" "NonCapital-Count") ///
+    title("Turnover Lead: Subgroup Regressions - Capital Category")
+
+esttab tov_sub_soe_dummy tov_sub_soe_count tov_sub_nonsoe_dummy tov_sub_nonsoe_count using "`outdir'/turnover_subgroup.tex", append ///
+    booktabs se star(* 0.10 ** 0.05 *** 0.01) label ///
+    keep(Tourism5A_dummy Tourism5A_count) ///
+    stats(N r2, labels("Observations" "R-squared")) ///
+    mtitles("SOE-Dummy" "SOE-Count" "NonSOE-Dummy" "NonSOE-Count") ///
+    title("Turnover Lead: Subgroup Regressions - SOE Category")
+
+esttab tov_sub_service_dummy tov_sub_service_count tov_sub_nonservice_dummy tov_sub_nonservice_count using "`outdir'/turnover_subgroup.tex", append ///
+    booktabs se star(* 0.10 ** 0.05 *** 0.01) label ///
+    keep(Tourism5A_dummy Tourism5A_count) ///
+    stats(N r2, labels("Observations" "R-squared")) ///
+    mtitles("Service-Dummy" "Service-Count" "NonService-Dummy" "NonService-Count") ///
+    title("Turnover Lead: Subgroup Regressions - Service Category")
 
 tempname fh_sobel
 file open `fh_sobel' using "`outdir'/sobel_tests.tex", write replace text

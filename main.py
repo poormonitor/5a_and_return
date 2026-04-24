@@ -292,6 +292,46 @@ def run_did_heterogeneity(
     )
 
 
+def run_ddd(
+    panel: pd.DataFrame,
+    dep_var: str,
+    controls: list[str],
+    group_var: str,
+    name_var: str = "CityInName",
+) -> None:
+    ddf = panel.copy()
+    year_min = int(ddf["year"].min())
+    year_max = int(ddf["year"].max())
+
+    switch_city = ddf["first_5a_year"].between(year_min, year_max, inclusive="both")
+    ddf["treated_city"] = switch_city.astype(float)
+    ddf["post"] = np.where(
+        switch_city,
+        (ddf["year"] >= ddf["first_5a_year"]).astype(float),
+        0.0,
+    )
+    ddf["DID"] = ddf["treated_city"] * ddf["post"]
+
+    ddf[name_var] = pd.to_numeric(ddf.get(name_var), errors="coerce").fillna(0.0)
+    ddf[group_var] = pd.to_numeric(ddf.get(group_var), errors="coerce").fillna(0.0)
+
+    did_name = f"DID_x_{name_var}"
+    did_group = f"DID_x_{group_var}"
+    dddd = f"DID_x_{name_var}_x_{group_var}"
+
+    ddf[did_name] = ddf["DID"] * ddf[name_var]
+    ddf[did_group] = ddf["DID"] * ddf[group_var]
+    ddf[dddd] = ddf["DID"] * ddf[name_var] * ddf[group_var]
+
+    exog = ["DID", did_name, did_group, dddd, *controls]
+    result, _ = _fit_twfe(ddf, dep_var, exog)
+    _print_coef_table(
+        f"DDD ({group_var} x {name_var})",
+        result,
+        ["DID", did_name, did_group, dddd],
+    )
+
+
 controls = [
     "log_assets",
     "log_revenue",
@@ -309,6 +349,9 @@ def run_regress(panel: pd.DataFrame, dep_var: str) -> None:
     panel = panel.sort_values(["Stkcd", "Accper"]).copy()
     panel[dep_var] = panel.groupby("Stkcd")[dep_var].shift(-1)
 
+    # 打印描述统计
+    panel.describe().to_excel("./output/describe.xlsx")
+
     run_baseline(panel, dep_var, controls)
     run_mediation(panel, dep_var, "Tourism5A_dummy", "Attention", controls=controls)
 
@@ -318,6 +361,11 @@ def run_regress(panel: pd.DataFrame, dep_var: str) -> None:
     run_did_heterogeneity(panel, dep_var, controls, "SOE")
     print("\n=== Heterogeneity Analysis: Service Industry ===")
     run_did_heterogeneity(panel, dep_var, controls, "isService")
+
+    print("\n=== DDD: SOE x CityInName ===")
+    run_ddd(panel, dep_var, controls, group_var="SOE", name_var="CityInName")
+    print("\n=== DDD: Service x CityInName ===")
+    run_ddd(panel, dep_var, controls, group_var="isService", name_var="CityInName")
 
     print("\n=== Subgroup Analysis: Capital vs Non-Capital ===")
     print("- Subgroup: Capital -")
@@ -336,6 +384,15 @@ def run_regress(panel: pd.DataFrame, dep_var: str) -> None:
     print("- Subgroup: Non-SOE -")
     panel_non_soe = panel[panel["SOE"] == 0].copy()
     run_baseline(panel_non_soe, dep_var, controls)
+
+    print("\n=== Subgroup Analysis: Service vs Non-Service ===")
+    print("- Subgroup: Service -")
+    panel_service = panel[panel["isService"] == 1].copy()
+    run_baseline(panel_service, dep_var, controls)
+
+    print("- Subgroup: Non-Service -")
+    panel_non_service = panel[panel["isService"] == 0].copy()
+    run_baseline(panel_non_service, dep_var, controls)
 
 
 def main() -> None:

@@ -161,6 +161,7 @@ def read_company_city_map() -> tuple[pd.DataFrame, pd.DataFrame]:
         COMPANY_PATH,
         usecols=[
             "Symbol",
+            "ShortName",
             "EndDate",
             "CITYCODE",
             "CITY",
@@ -183,6 +184,7 @@ def read_company_city_map() -> tuple[pd.DataFrame, pd.DataFrame]:
 
     raw["EndDate"] = pd.to_datetime(raw["EndDate"], errors="coerce")
     raw["Symbol"] = raw["Symbol"].astype("string").str.strip()
+    raw["ShortName"] = raw["ShortName"].astype("string").str.strip()
     raw["CITYCODE"] = raw["CITYCODE"].astype("string").str.strip()
     raw["CITY"] = raw["CITY"].astype("string").str.strip()
     raw["PROVINCE"] = raw["PROVINCE"].astype("string").str.strip()
@@ -200,7 +202,10 @@ def read_company_city_map() -> tuple[pd.DataFrame, pd.DataFrame]:
     latest_city_by_firm = (
         clean.sort_values("EndDate")
         .drop_duplicates(subset=["Stkcd"], keep="last")
-        .loc[:, ["Stkcd", "CITYCODE", "CITY", "PROVINCE", "Industry"]]
+        .loc[
+            :,
+            ["Stkcd", "ShortName", "CITYCODE", "CITY", "PROVINCE", "Industry"],
+        ]
     )
 
     city_name_map = (

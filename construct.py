@@ -15,6 +15,38 @@ def _citycode_to_4(series: pd.Series) -> pd.Series:
     return code.str.slice(0, 4).str.zfill(4)
 
 
+def _normalize_place_text(series: pd.Series) -> pd.Series:
+    return (
+        series.astype("string")
+        .fillna("")
+        .str.strip()
+        .str.replace(r"\s+", "", regex=True)
+    )
+
+
+def _build_shortname_city_dummy(
+    short_name: pd.Series,
+    city_name: pd.Series,
+) -> pd.Series:
+    short_clean = _normalize_place_text(short_name)
+    city_clean = _normalize_place_text(city_name)
+    city_core = city_clean.str.replace(
+        r"(特别行政区|自治州|自治县|地区|盟|市|县|区)$",
+        "",
+        regex=True,
+    )
+
+    contains_city = [
+        float(bool(city) and ((city in short) or (bool(core) and core in short)))
+        for short, city, core in zip(
+            short_clean.to_numpy(dtype=str),
+            city_clean.to_numpy(dtype=str),
+            city_core.to_numpy(dtype=str),
+        )
+    ]
+    return pd.Series(contains_city, index=short_name.index, dtype="float64")
+
+
 def build_city_treatment(panel: pd.DataFrame, scenic_5a: pd.DataFrame) -> pd.DataFrame:
     events = scenic_5a.copy()
     events = events[events["ScenicSpotGrade"] == "5A"]
@@ -181,7 +213,7 @@ def build_panel_data() -> pd.DataFrame:
     panel["year"] = panel["Accper"].dt.year.astype("Int64")
 
     panel = panel.merge(
-        company_city[["Stkcd", "CITYCODE", "Industry"]],
+        company_city[["Stkcd", "CITY", "CITYCODE", "Industry"]],
         on="Stkcd",
         how="inner",
     )
@@ -191,6 +223,7 @@ def build_panel_data() -> pd.DataFrame:
 
     panel["SOE"] = pd.to_numeric(panel["SOE"], errors="coerce").fillna(0.0)
     panel["CITYCODE"] = _citycode_to_4(panel["CITYCODE"])
+    panel["CityInName"] = _build_shortname_city_dummy(panel["ShortName"], panel["CITY"])
 
     panel = build_city_treatment(panel, scenic)
 
