@@ -65,7 +65,7 @@ if _rc {
     exit 198
 }
 
-capture quietly destring year BMR Turnover Tourism5A_dummy Tourism5A_count Attention ///
+capture quietly destring year BMR Turnover Tourism5A_dummy Tourism5A_count Attention AnalystAttention ///
     first_5a_year log_assets log_revenue log_shareholders Top10Share ///
     CurrentLiabRatio FinancialLeverage log_city_gdp log_city_pop isCapital SOE isService CityInName, replace force
 
@@ -145,6 +145,32 @@ if sobel_se_BMR > 0 {
 }
 di as text "=== Sobel Test (BMR) ==="
 di as result "indirect_effect=" %10.6f indirect_BMR "  sobel_se=" %10.6f sobel_se_BMR "  z=" %9.4f z_BMR "  p=" %10.6f p_BMR
+
+* 3.7 Mediation step 2
+di as text "=== Mediation Step2: AnalystAttention on Tourism5A_dummy ==="
+reghdfe AnalystAttention Tourism5A_dummy log_assets log_revenue log_shareholders Top10Share CurrentLiabRatio FinancialLeverage log_city_gdp log_city_pop if !missing(AnalystAttention), absorb(firm_id qtr) vce(cluster city_id)
+eststo bmr_m2_analyst
+scalar a_BMR_ana = _b[Tourism5A_dummy]
+scalar sa_BMR_ana_ana = _se[Tourism5A_dummy]
+
+* 3.8 Mediation step 3
+di as text "=== Mediation Step3: BMR_lead on Tourism5A_dummy + AnalystAttention ==="
+reghdfe BMR_lead Tourism5A_dummy AnalystAttention log_assets log_revenue log_shareholders Top10Share CurrentLiabRatio FinancialLeverage log_city_gdp log_city_pop if !missing(AnalystAttention), absorb(firm_id qtr) vce(cluster city_id)
+eststo bmr_m3_analyst
+scalar b_BMR_ana = _b[AnalystAttention]
+scalar sb_BMR_ana_ana = _se[AnalystAttention]
+
+* 3.9 Sobel (Analyst)
+scalar indirect_BMR_ana = a_BMR_ana * b_BMR_ana
+scalar sobel_se_BMR_ana = sqrt((b_BMR_ana^2) * (sa_BMR_ana_ana^2) + (a_BMR_ana^2) * (sb_BMR_ana_ana^2))
+scalar z_BMR_ana = .
+scalar p_BMR_ana = .
+if sobel_se_BMR_ana > 0 {
+    scalar z_BMR_ana = indirect_BMR_ana / sobel_se_BMR_ana
+    scalar p_BMR_ana = 2 * normal(-abs(z_BMR_ana))
+}
+di as text "=== Sobel Test (BMR Analyst) ==="
+di as result "indirect_effect=" %10.6f indirect_BMR_ana "  sobel_se=" %10.6f sobel_se_BMR_ana "  z=" %9.4f z_BMR_ana "  p=" %10.6f p_BMR_ana
 
 * 3.7 Heterogeneity DID: isCapital
 di as text ""
@@ -316,7 +342,14 @@ esttab bmr_twfe_dummy bmr_twfe_count bmr_m1_total bmr_m2_attention bmr_m3_joint 
     keep(Tourism5A_dummy Tourism5A_count Attention) ///
     stats(N r2, labels("Observations" "R-squared")) ///
     mtitles("TWFE-Dummy" "TWFE-Count" "M1" "M2" "M3") ///
-    title("BMR Lead: Baseline and Mediation")
+    title("BMR Lead: Baseline and Mediation (Attention)")
+
+esttab bmr_m1_total bmr_m2_analyst bmr_m3_analyst using "`outdir'/bmr_baseline_mediation_analyst.tex", replace ///
+    booktabs se star(* 0.10 ** 0.05 *** 0.01) label ///
+    keep(Tourism5A_dummy AnalystAttention) ///
+    stats(N r2, labels("Observations" "R-squared")) ///
+    mtitles("M1" "M2-Analyst" "M3-Analyst") ///
+    title("BMR Lead: Mediation (Analyst Attention)")
 
 esttab bmr_het_capital bmr_het_soe bmr_het_service using "`outdir'/bmr_heterogeneity.tex", replace ///
     booktabs se star(* 0.10 ** 0.05 *** 0.01) label ///
@@ -403,6 +436,34 @@ if sobel_se_TOV > 0 {
 }
 di as text "=== Sobel Test (Turnover) ==="
 di as result "indirect_effect=" %10.6f indirect_TOV "  sobel_se=" %10.6f sobel_se_TOV "  z=" %9.4f z_TOV "  p=" %10.6f p_TOV
+
+
+* 4.7 Mediation step 2
+di as text "=== Mediation Step2: AnalystAttention on Tourism5A_dummy ==="
+reghdfe AnalystAttention Tourism5A_dummy log_assets log_revenue log_shareholders Top10Share CurrentLiabRatio FinancialLeverage log_city_gdp log_city_pop if !missing(AnalystAttention), absorb(firm_id qtr) vce(cluster city_id)
+eststo tov_m2_analyst
+scalar a_TOV_ana = _b[Tourism5A_dummy]
+scalar sa_TOV_ana_ana = _se[Tourism5A_dummy]
+
+* 4.8 Mediation step 3
+di as text "=== Mediation Step3: Turnover_lead on Tourism5A_dummy + AnalystAttention ==="
+reghdfe Turnover_lead Tourism5A_dummy AnalystAttention log_assets log_revenue log_shareholders Top10Share CurrentLiabRatio FinancialLeverage log_city_gdp log_city_pop if !missing(AnalystAttention), absorb(firm_id qtr) vce(cluster city_id)
+eststo tov_m3_analyst
+scalar b_TOV_ana = _b[AnalystAttention]
+scalar sb_TOV_ana_ana = _se[AnalystAttention]
+
+* 4.9 Sobel (Analyst)
+scalar indirect_TOV_ana = a_TOV_ana * b_TOV_ana
+scalar sobel_se_TOV_ana = sqrt((b_TOV_ana^2) * (sa_TOV_ana_ana^2) + (a_TOV_ana^2) * (sb_TOV_ana_ana^2))
+scalar z_TOV_ana = .
+scalar p_TOV_ana = .
+if sobel_se_TOV_ana > 0 {
+    scalar z_TOV_ana = indirect_TOV_ana / sobel_se_TOV_ana
+    scalar p_TOV_ana = 2 * normal(-abs(z_TOV_ana))
+}
+di as text "=== Sobel Test (Turnover Analyst) ==="
+di as result "indirect_effect=" %10.6f indirect_TOV_ana "  sobel_se=" %10.6f sobel_se_TOV_ana "  z=" %9.4f z_TOV_ana "  p=" %10.6f p_TOV_ana
+
 
 * 4.7 Heterogeneity DID: isCapital
 di as text ""
@@ -574,7 +635,14 @@ esttab tov_twfe_dummy tov_twfe_count tov_m1_total tov_m2_attention tov_m3_joint 
     keep(Tourism5A_dummy Tourism5A_count Attention) ///
     stats(N r2, labels("Observations" "R-squared")) ///
     mtitles("TWFE-Dummy" "TWFE-Count" "M1" "M2" "M3") ///
-    title("Turnover Lead: Baseline and Mediation")
+    title("Turnover Lead: Baseline and Mediation (Attention)")
+
+esttab tov_m1_total tov_m2_analyst tov_m3_analyst using "`outdir'/turnover_baseline_mediation_analyst.tex", replace ///
+    booktabs se star(* 0.10 ** 0.05 *** 0.01) label ///
+    keep(Tourism5A_dummy AnalystAttention) ///
+    stats(N r2, labels("Observations" "R-squared")) ///
+    mtitles("M1" "M2-Analyst" "M3-Analyst") ///
+    title("Turnover Lead: Mediation (Analyst Attention)")
 
 esttab tov_het_capital tov_het_soe tov_het_service using "`outdir'/turnover_heterogeneity.tex", replace ///
     booktabs se star(* 0.10 ** 0.05 *** 0.01) label ///
@@ -626,13 +694,25 @@ local se_bmr = string(sobel_se_BMR, "%9.6f")
 local z_bmr = string(z_BMR, "%9.4f")
 local p_bmr = string(p_BMR, "%9.6f")
 
+local ind_bmr_ana = string(indirect_BMR_ana, "%9.6f")
+local se_bmr_ana = string(sobel_se_BMR_ana, "%9.6f")
+local z_bmr_ana = string(z_BMR_ana, "%9.4f")
+local p_bmr_ana = string(p_BMR_ana, "%9.6f")
+
 local ind_tov = string(indirect_TOV, "%9.6f")
 local se_tov = string(sobel_se_TOV, "%9.6f")
 local z_tov = string(z_TOV, "%9.4f")
 local p_tov = string(p_TOV, "%9.6f")
 
-file write `fh_sobel' "BMR lead & `ind_bmr' & `se_bmr' & `z_bmr' & `p_bmr' \\" _n
-file write `fh_sobel' "Turnover lead & `ind_tov' & `se_tov' & `z_tov' & `p_tov' \\" _n
+local ind_tov_ana = string(indirect_TOV_ana, "%9.6f")
+local se_tov_ana = string(sobel_se_TOV_ana, "%9.6f")
+local z_tov_ana = string(z_TOV_ana, "%9.4f")
+local p_tov_ana = string(p_TOV_ana, "%9.6f")
+
+file write `fh_sobel' "BMR (Attention) & `ind_bmr' & `se_bmr' & `z_bmr' & `p_bmr' \\" _n
+file write `fh_sobel' "BMR (Analyst) & `ind_bmr_ana' & `se_bmr_ana' & `z_bmr_ana' & `p_bmr_ana' \\" _n
+file write `fh_sobel' "Turnover (Attention) & `ind_tov' & `se_tov' & `z_tov' & `p_tov' \\" _n
+file write `fh_sobel' "Turnover (Analyst) & `ind_tov_ana' & `se_tov_ana' & `z_tov_ana' & `p_tov_ana' \\" _n
 file write `fh_sobel' "\bottomrule" _n
 file write `fh_sobel' "\end{tabular}" _n
 file write `fh_sobel' "\end{table}" _n
@@ -752,6 +832,125 @@ preserve
     file close `fh_chain'
 
     di as text "=== Chain Mediation Indirect Effects (Sobel Approx.) ==="
+    di as result "X->M1->Y:                  indirect=" %10.6f ind1 "  se=" %10.6f se1 "  z=" %9.4f z1 "  p=" %10.6f p1
+    di as result "X->M2->Y:                  indirect=" %10.6f ind2 "  se=" %10.6f se2 "  z=" %9.4f z2 "  p=" %10.6f p2
+    di as result "X->M1->M2->Y:              indirect=" %10.6f ind3 "  se=" %10.6f se3 "  z=" %9.4f z3 "  p=" %10.6f p3
+    di as result "Total indirect effect:      " %10.6f total_ind
+restore
+
+* 6) Chain mediation (Y=BMR, X=Tourism5A_dummy, M1=AnalystAttention, M2=Turnover)
+* ============================================================
+di as text ""
+di as text "=================================================="
+di as text "Chain Mediation: BMR on Tourism5A_dummy with AnalystAttention and Turnover"
+di as text "=================================================="
+
+preserve
+    drop if missing(BMR, Tourism5A_dummy, AnalystAttention, Turnover)
+
+    di as text "=== Chain Step1: Total Effect (BMR on Tourism5A_dummy) ==="
+    reghdfe BMR Tourism5A_dummy log_assets log_revenue log_shareholders Top10Share CurrentLiabRatio FinancialLeverage log_city_gdp log_city_pop, absorb(firm_id qtr) vce(cluster city_id)
+    eststo chain_ana_step1
+
+    di as text "=== Chain Step2: AnalystAttention on Tourism5A_dummy ==="
+    reghdfe AnalystAttention Tourism5A_dummy log_assets log_revenue log_shareholders Top10Share CurrentLiabRatio FinancialLeverage log_city_gdp log_city_pop, absorb(firm_id qtr) vce(cluster city_id)
+    eststo chain_ana_step2
+    scalar a1 = _b[Tourism5A_dummy]
+    scalar sa1 = _se[Tourism5A_dummy]
+
+    di as text "=== Chain Step3: Turnover on Tourism5A_dummy + AnalystAttention ==="
+    reghdfe Turnover Tourism5A_dummy AnalystAttention log_assets log_revenue log_shareholders Top10Share CurrentLiabRatio FinancialLeverage log_city_gdp log_city_pop, absorb(firm_id qtr) vce(cluster city_id)
+    eststo chain_ana_step3
+    scalar a2 = _b[Tourism5A_dummy]
+    scalar sa2 = _se[Tourism5A_dummy]
+    scalar d21 = _b[AnalystAttention]
+    scalar sd21 = _se[AnalystAttention]
+
+    di as text "=== Chain Step4: BMR on Tourism5A_dummy + AnalystAttention + Turnover ==="
+    reghdfe BMR Tourism5A_dummy AnalystAttention Turnover log_assets log_revenue log_shareholders Top10Share CurrentLiabRatio FinancialLeverage log_city_gdp log_city_pop, absorb(firm_id qtr) vce(cluster city_id)
+    eststo chain_ana_step4
+    scalar b1 = _b[AnalystAttention]
+    scalar sb1 = _se[AnalystAttention]
+    scalar b2 = _b[Turnover]
+    scalar sb2 = _se[Turnover]
+
+    scalar ind1 = a1 * b1
+    scalar se1 = sqrt((b1^2) * (sa1^2) + (a1^2) * (sb1^2))
+
+    scalar ind2 = a2 * b2
+    scalar se2 = sqrt((b2^2) * (sa2^2) + (a2^2) * (sb2^2))
+
+    scalar ind3 = a1 * d21 * b2
+    scalar se3 = sqrt(((d21 * b2)^2) * (sa1^2) + ((a1 * b2)^2) * (sd21^2) + ((a1 * d21)^2) * (sb2^2))
+
+    scalar z1 = .
+    scalar p1 = .
+    if se1 > 0 {
+        scalar z1 = ind1 / se1
+        scalar p1 = 2 * normal(-abs(z1))
+    }
+
+    scalar z2 = .
+    scalar p2 = .
+    if se2 > 0 {
+        scalar z2 = ind2 / se2
+        scalar p2 = 2 * normal(-abs(z2))
+    }
+
+    scalar z3 = .
+    scalar p3 = .
+    if se3 > 0 {
+        scalar z3 = ind3 / se3
+        scalar p3 = 2 * normal(-abs(z3))
+    }
+
+    scalar total_ind = ind1 + ind2 + ind3
+
+    esttab chain_ana_step1 chain_ana_step2 chain_ana_step3 chain_ana_step4 using "`outdir'/chain_mediation_models_analyst.tex", replace ///
+        booktabs se star(* 0.10 ** 0.05 *** 0.01) label ///
+        keep(Tourism5A_dummy AnalystAttention Turnover) ///
+        stats(N r2, labels("Observations" "R-squared")) ///
+        mtitles("Step1" "Step2" "Step3" "Step4") ///
+        title("Chain Mediation Regression Steps")
+
+    tempname fh_chain
+    file open `fh_chain' using "`outdir'/chain_mediation_effects_analyst.tex", write replace text
+    file write `fh_chain' "\begin{table}[htbp]" _n
+    file write `fh_chain' "\centering" _n
+    file write `fh_chain' "\caption{Chain Mediation Indirect Effects Analyst (Sobel Approx.)}" _n
+    file write `fh_chain' "\begin{tabular}{lcccc}" _n
+    file write `fh_chain' "\toprule" _n
+    file write `fh_chain' "Path & Indirect effect & SE & z-stat & p-value \\" _n
+    file write `fh_chain' "\midrule" _n
+
+    local ind1_s = string(ind1, "%9.6f")
+    local se1_s = string(se1, "%9.6f")
+    local z1_s = string(z1, "%9.4f")
+    local p1_s = string(p1, "%9.6f")
+
+    local ind2_s = string(ind2, "%9.6f")
+    local se2_s = string(se2, "%9.6f")
+    local z2_s = string(z2, "%9.4f")
+    local p2_s = string(p2, "%9.6f")
+
+    local ind3_s = string(ind3, "%9.6f")
+    local se3_s = string(se3, "%9.6f")
+    local z3_s = string(z3, "%9.4f")
+    local p3_s = string(p3, "%9.6f")
+
+    local total_s = string(total_ind, "%9.6f")
+
+    file write `fh_chain' "X->M1->Y & `ind1_s' & `se1_s' & `z1_s' & `p1_s' \\" _n
+    file write `fh_chain' "X->M2->Y & `ind2_s' & `se2_s' & `z2_s' & `p2_s' \\" _n
+    file write `fh_chain' "X->M1->M2->Y & `ind3_s' & `se3_s' & `z3_s' & `p3_s' \\" _n
+    file write `fh_chain' "\midrule" _n
+    file write `fh_chain' "Total indirect & `total_s' &  &  &  \\" _n
+    file write `fh_chain' "\bottomrule" _n
+    file write `fh_chain' "\end{tabular}" _n
+    file write `fh_chain' "\end{table}" _n
+    file close `fh_chain'
+
+    di as text "=== Chain Mediation Indirect Effects Analyst (Sobel Approx.) ==="
     di as result "X->M1->Y:                  indirect=" %10.6f ind1 "  se=" %10.6f se1 "  z=" %9.4f z1 "  p=" %10.6f p1
     di as result "X->M2->Y:                  indirect=" %10.6f ind2 "  se=" %10.6f se2 "  z=" %9.4f z2 "  p=" %10.6f p2
     di as result "X->M1->M2->Y:              indirect=" %10.6f ind3 "  se=" %10.6f se3 "  z=" %9.4f z3 "  p=" %10.6f p3

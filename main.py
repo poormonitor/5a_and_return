@@ -110,7 +110,7 @@ def run_mediation(
         [indep_var, med_var, *controls],
     )
     _print_coef_table(
-        "Mediation Step3: Value on 5A + Attention",
+        f"Mediation Step3: Value on 5A + {med_var}",
         step3,
         [indep_var, med_var],
     )
@@ -354,6 +354,7 @@ def run_regress(panel: pd.DataFrame, dep_var: str) -> None:
 
     run_baseline(panel, dep_var, controls)
     run_mediation(panel, dep_var, "Tourism5A_dummy", "Attention", controls=controls)
+    run_mediation(panel, dep_var, "Tourism5A_dummy", "AnalystAttention", controls=controls)
 
     print("\n=== Heterogeneity Analysis: Capital ===")
     run_did_heterogeneity(panel, dep_var, controls, "isCapital")
@@ -415,6 +416,15 @@ def main() -> None:
         dep_var="BMR",
         indep_var="Tourism5A_dummy",
         med1_var="Attention",
+        med2_var="Turnover",
+        controls=controls,
+    )
+
+    run_chain_mediation(
+        panel,
+        dep_var="BMR",
+        indep_var="Tourism5A_dummy",
+        med1_var="AnalystAttention",
         med2_var="Turnover",
         controls=controls,
     )

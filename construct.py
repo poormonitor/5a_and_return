@@ -125,6 +125,23 @@ def build_attention_quarterly(guba_monthly: pd.DataFrame) -> pd.DataFrame:
     return attn_q
 
 
+def build_analyst_quarterly(af: pd.DataFrame) -> pd.DataFrame:
+    if af.empty:
+        return pd.DataFrame(columns=["Stkcd", "Accper", "AnalystAttention"])
+
+    df = af.copy()
+    df["Stkcd"] = df["Stkcd"].astype(str).str.zfill(6)
+    df["Rptdt"] = pd.to_datetime(df["Rptdt"], errors="coerce")
+    df = df.dropna(subset=["Stkcd", "Rptdt", "ReportID"])
+
+    df["Accper"] = df["Rptdt"].dt.to_period("Q").dt.to_timestamp("Q")
+    
+    # proxy for institutional investor attention: log(1 + report counts)
+    cnt = df.groupby(["Stkcd", "Accper"], as_index=False)["ReportID"].nunique()
+    cnt["AnalystAttention"] = np.log1p(cnt["ReportID"])
+    return cnt[["Stkcd", "Accper", "AnalystAttention"]]
+
+
 def build_market_quarterly(
     monthly_returns: pd.DataFrame,
     monthly_turnover: pd.DataFrame,
@@ -170,6 +187,7 @@ def build_panel_data() -> pd.DataFrame:
     turnover = sources["turnover"]
     scenic = sources["scenic"]
     guba = sources["guba"]
+    af_forecast = sources["af_forecast"]
     eva = sources["eva"]
     company_city = sources["company_city"]
     gdp_city = sources["gdp_city"]
@@ -229,6 +247,11 @@ def build_panel_data() -> pd.DataFrame:
 
     attention_q = build_attention_quarterly(guba)
     panel = panel.merge(attention_q, on=["Stkcd", "Accper"], how="left")
+    
+    analyst_q = build_analyst_quarterly(af_forecast)
+    panel = panel.merge(analyst_q, on=["Stkcd", "Accper"], how="left")
+    # Fill NA with 0 since missing typically means no analyst reports
+    panel["AnalystAttention"] = panel["AnalystAttention"].fillna(0.0)
 
     panel = panel.merge(gdp_city, on=["CITYCODE", "year"], how="left")
 

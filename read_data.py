@@ -156,6 +156,24 @@ def read_eva() -> pd.DataFrame:
     return out
 
 
+def read_af_forecast() -> pd.DataFrame:
+    import glob
+    files = glob.glob(str(DATA_DIR / "AF_Forecast*.csv"))
+    dfs = []
+    for f in files:
+        df = _read_csv(
+            Path(f),
+            dtype={
+                "Stkcd": "string",
+                "ReportID": "string",
+            },
+        )
+        dfs.append(df)
+    if not dfs:
+        return pd.DataFrame()
+    return pd.concat(dfs, ignore_index=True).drop_duplicates()
+
+
 def read_company_city_map() -> tuple[pd.DataFrame, pd.DataFrame]:
     raw = pd.read_csv(
         COMPANY_PATH,
@@ -259,6 +277,7 @@ def load_panel_sources(
         "control": read_control(typrep=typrep, quarter_only=quarter_only),
         "scenic": read_5a(),
         "guba": read_guba(),
+        "af_forecast": read_af_forecast(),
         "eva": read_eva(),
         "company_city": company_city,
         "city_name_map": city_name_map,
