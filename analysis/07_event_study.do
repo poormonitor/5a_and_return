@@ -96,9 +96,22 @@ preserve
         quietly lincom (sa_bmr_L2 + sa_bmr_L3 + sa_bmr_L4) / 3
         local sa_bmr_ctrl "Last-treated"
         local sa_bmr_estimand "avg tau(+2,+3,+4)"
-        local sa_bmr_att = string(r(estimate), "%9.6f")
-        local sa_bmr_se = string(r(se), "%9.6f")
-        local sa_bmr_p = string(r(p), "%9.6f")
+        scalar sa_bmr_att_s = r(estimate)
+        scalar sa_bmr_se_s = r(se)
+        scalar sa_bmr_p_s = r(p)
+        local sa_bmr_att = string(sa_bmr_att_s, "%9.6f")
+        local sa_bmr_se = string(sa_bmr_se_s, "%9.6f")
+        local sa_bmr_p = string(sa_bmr_p_s, "%9.6f")
+        local sa_bmr_star ""
+        if sa_bmr_p_s < 0.01 {
+            local sa_bmr_star "***"
+        }
+        else if sa_bmr_p_s < 0.05 {
+            local sa_bmr_star "**"
+        }
+        else if sa_bmr_p_s < 0.10 {
+            local sa_bmr_star "*"
+        }
 
         di as text "Significant path (BMR): avg tau(+2,+3,+4)=`sa_bmr_att', p=`sa_bmr_p', pretrend p=`sa_bmr_pre_p'."
     }
@@ -150,9 +163,22 @@ preserve
         quietly lincom (sa_tov_L2 + sa_tov_L3 + sa_tov_L4) / 3
         local sa_tov_ctrl "Last-treated"
         local sa_tov_estimand "avg tau(+2,+3,+4)"
-        local sa_tov_att = string(r(estimate), "%9.6f")
-        local sa_tov_se = string(r(se), "%9.6f")
-        local sa_tov_p = string(r(p), "%9.6f")
+        scalar sa_tov_att_s = r(estimate)
+        scalar sa_tov_se_s = r(se)
+        scalar sa_tov_p_s = r(p)
+        local sa_tov_att = string(sa_tov_att_s, "%9.6f")
+        local sa_tov_se = string(sa_tov_se_s, "%9.6f")
+        local sa_tov_p = string(sa_tov_p_s, "%9.6f")
+        local sa_tov_star ""
+        if sa_tov_p_s < 0.01 {
+            local sa_tov_star "***"
+        }
+        else if sa_tov_p_s < 0.05 {
+            local sa_tov_star "**"
+        }
+        else if sa_tov_p_s < 0.10 {
+            local sa_tov_star "*"
+        }
 
         di as text "Significant path (Turnover): avg tau(+2,+3,+4)=`sa_tov_att', p=`sa_tov_p', pretrend p=`sa_tov_pre_p'."
     }
@@ -163,14 +189,18 @@ file open `fh_sa' using "${OUTDIR}/event_study.tex", write replace text
 file write `fh_sa' "\begin{table}[htbp]" _n
 file write `fh_sa' "\centering" _n
 file write `fh_sa' "\caption{Standalone Event-Study Paths with Unified Last-Treated Controls}" _n
-file write `fh_sa' "\begin{tabular}{lcccccc}" _n
+file write `fh_sa' "\begin{tabular}{lcc}" _n
 file write `fh_sa' "\toprule" _n
-file write `fh_sa' "Outcome & Control cohort & Path kept & Obs. & Estimate & p-value & Pretrend p-value \\" _n
+file write `fh_sa' " & BMR Lead & Turnover Lead \\" _n
 file write `fh_sa' "\midrule" _n
-file write `fh_sa' "BMR Lead & `sa_bmr_ctrl' & `sa_bmr_estimand' & `sa_bmr_nobs' & `sa_bmr_att' & `sa_bmr_p' & `sa_bmr_pre_p' \\" _n
-file write `fh_sa' "Turnover Lead & `sa_tov_ctrl' & `sa_tov_estimand' & `sa_tov_nobs' & `sa_tov_att' & `sa_tov_p' & `sa_tov_pre_p' \\" _n
+file write `fh_sa' "`sa_bmr_estimand' & `sa_bmr_att'`sa_bmr_star' & `sa_tov_att'`sa_tov_star' \\" _n
+file write `fh_sa' " & (`sa_bmr_se') & (`sa_tov_se') \\" _n
+file write `fh_sa' "Pretrend p-value & `sa_bmr_pre_p' & `sa_tov_pre_p' \\" _n
+file write `fh_sa' "\midrule" _n
+file write `fh_sa' "Control cohort & `sa_bmr_ctrl' & `sa_tov_ctrl' \\" _n
+file write `fh_sa' "Observations & `sa_bmr_nobs' & `sa_tov_nobs' \\" _n
 file write `fh_sa' "\bottomrule" _n
 file write `fh_sa' "\end{tabular}" _n
-file write `fh_sa' "\begin{flushleft}\footnotesize Note: This standalone event-study module reports the significant Sun-Abraham paths retained after preprocessing exploration. The firm-quarter panel is first collapsed to city-quarter means so that the outcome is aligned with the treatment-varying unit. Cohorts are defined at the annual level using first\_5a\_year, both specifications use the unified last-treated control cohort, absorb city and quarter fixed effects, and cluster by city. The retained estimand is the average post-treatment effect over years +2 to +4, which yields positive and statistically significant effects for both BMR Lead and Turnover Lead while keeping the joint pretrend test non-rejected.\end{flushleft}" _n
+file write `fh_sa' "\begin{flushleft}\footnotesize Note: The coefficient row reports the retained Sun-Abraham estimand, with standard errors in parentheses and significance stars based on the corresponding p-value. The row below the standard errors reports the joint pretrend p-value for the excluded leads. The firm-quarter panel is first collapsed to city-quarter means so that the outcome is aligned with the treatment-varying unit. Cohorts are defined at the annual level using first\_5a\_year, both specifications use the unified last-treated control cohort, absorb city and quarter fixed effects, and cluster by city. The retained estimand is the average post-treatment effect over years +2 to +4.\end{flushleft}" _n
 file write `fh_sa' "\end{table}" _n
 file close `fh_sa'
