@@ -1,6 +1,6 @@
-# 5A 与收益率研究项目
+# 上市公司、城市旅游资源与市场表现
 
-本项目用于整理上市公司、城市旅游资源与市场表现相关数据，并导出可供 Stata 回归分析使用的面板数据。
+本项目用于分析上市公司、城市旅游资源与市场表现相关数据。项目先使用 Python 导出面板，再利用 Stata 进行回归分析。
 
 ## 项目内容
 
@@ -16,14 +16,6 @@
 - Python 3.13 及以上
 - Stata（运行 `.do` 文件时需要）
 
-Python 依赖已写入 `pyproject.toml`，主要包括：
-
-- `pandas`
-- `numpy`
-- `polars`
-- `pyarrow`
-- `fastexcel`
-
 ## 数据准备
 
 项目默认从 `data/` 目录读取原始数据。当前代码会使用到的主要文件包括：
@@ -34,14 +26,14 @@ Python 依赖已写入 `pyproject.toml`，主要包括：
 - `LIQ_TOVER_M.csv`
 - `NSS_AScenicSpot.csv`
 - `STK_LISTEDCOINFOANL.csv`
-- `CRE_Gdpct.csv`（如存在）
-- `EVA_Co.csv`（如存在）
-- `AF_Forecast*.csv`（如存在）
-- `data/GUBA/**/*.xlsx`（如需生成股吧月度数据）
+- `CRE_Gdpct.csv`
+- `EVA_Co.csv`
+- `AF_Forecast*.csv`
+- `data/GUBA/**/*.xlsx`
 
 ## 使用方法
 
-1. 如需先生成股吧月度数据：
+1. 生成股吧月度数据：
 
 ```powershell
 python read_guba.py
