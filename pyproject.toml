@@ -1,8 +1,9 @@
 [project]
 name = "5a-and-return"
 version = "0.1.0"
-description = "Add your description here"
+description = "面向 5A 景区事件与股票市场表现研究的数据整理与面板构造工具"
 readme = "README.md"
+license = "GPL-3.0-or-later"
 requires-python = ">=3.13"
 dependencies = [
     "fastexcel>=0.17.2",
